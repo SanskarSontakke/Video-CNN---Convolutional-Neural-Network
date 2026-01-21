@@ -1,0 +1,649 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>Live Detection</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --bg-dark: #0a0a0f;
+            --bg-card: #1e1e24;
+            --primary: #3b82f6;
+            --danger: #ef4444;
+            --text-main: #ffffff;
+            --text-muted: #9ca3af;
+        }
+
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        body {
+            font-family: 'Inter', sans-serif;
+            background: var(--bg-dark);
+            height: 100vh;
+            height: 100dvh;
+            color: var(--text-main);
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+        }
+
+        /* Top Bar */
+        .top-bar {
+            padding: 16px;
+            text-align: center;
+            position: absolute;
+            top: 0;
+            width: 100%;
+            z-index: 10;
+            background: linear-gradient(180deg, rgba(10, 10, 15, 0.8) 0%, rgba(10, 10, 15, 0) 100%);
+        }
+
+        .app-title {
+            font-size: 16px;
+            font-weight: 600;
+            letter-spacing: 0.5px;
+            opacity: 0.9;
+        }
+
+        /* Video Area */
+        .video-wrapper {
+            flex: 1;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 0;
+            position: relative;
+            background: #000;
+        }
+
+        .video-container {
+            width: 100%;
+            height: 100%;
+            position: relative;
+            overflow: hidden;
+        }
+
+        #video,
+        #canvas {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            position: absolute;
+            top: 0;
+            left: 0;
+        }
+
+        #canvas {
+            pointer-events: none;
+        }
+
+        /* Status & FPS */
+        .overlay-info {
+            position: absolute;
+            top: 60px;
+            right: 20px;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            align-items: flex-end;
+            z-index: 20;
+        }
+
+        .badge {
+            background: rgba(0, 0, 0, 0.4);
+            backdrop-filter: blur(8px);
+            padding: 6px 12px;
+            border-radius: 20px;
+            font-size: 12px;
+            font-weight: 500;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            border: 1px solid rgba(255, 255, 255, 0.1);
+        }
+
+        .dot {
+            width: 6px;
+            height: 6px;
+            border-radius: 50%;
+            background: var(--danger);
+        }
+
+        .dot.active {
+            background: #22c55e;
+            box-shadow: 0 0 8px #22c55e;
+        }
+
+        /* Controls Bar */
+        .controls-bar {
+            padding: 24px;
+            padding-bottom: max(24px, env(safe-area-inset-bottom));
+            display: flex;
+            justify-content: center;
+            gap: 24px;
+            background: linear-gradient(0deg, var(--bg-dark) 0%, rgba(10, 10, 15, 0.9) 60%, rgba(10, 10, 15, 0) 100%);
+            z-index: 30;
+            position: relative;
+        }
+
+        .control-btn {
+            width: 64px;
+            height: 64px;
+            border-radius: 50%;
+            border: none;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+            background: rgba(255, 255, 255, 0.1);
+            color: white;
+            backdrop-filter: blur(12px);
+        }
+
+        .control-btn:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+
+        .control-btn svg {
+            width: 28px;
+            height: 28px;
+            stroke-width: 2;
+        }
+
+        .control-btn.primary {
+            background: var(--primary);
+            box-shadow: 0 4px 20px rgba(59, 130, 246, 0.4);
+        }
+
+        .control-btn.primary:active {
+            transform: scale(0.95);
+        }
+
+        .control-btn.danger {
+            background: var(--danger);
+            box-shadow: 0 4px 20px rgba(239, 68, 68, 0.4);
+        }
+
+        /* Model Selector Dropup */
+        .model-selector-container {
+            position: relative;
+        }
+
+        .dropup-menu {
+            position: absolute;
+            bottom: 80px;
+            left: 50%;
+            transform: translateX(-50%) scale(0.95);
+            width: 90vw;
+            max-width: 600px;
+            background: rgba(25, 25, 30, 0.95);
+            backdrop-filter: blur(20px);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            border-radius: 20px;
+            padding: 8px;
+            opacity: 0;
+            visibility: hidden;
+            transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+            display: flex;
+            gap: 8px;
+            box-shadow: 0 -10px 40px rgba(0, 0, 0, 0.5);
+            pointer-events: none;
+        }
+
+        .dropup-menu.open {
+            opacity: 1;
+            visibility: visible;
+            transform: translateX(-50%) scale(1);
+            pointer-events: auto;
+        }
+
+        .model-option {
+            flex: 1;
+            background: transparent;
+            border: none;
+            color: var(--text-muted);
+            padding: 12px;
+            border-radius: 12px;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 10px;
+            transition: all 0.2s;
+            font-family: inherit;
+        }
+
+        .model-option:hover {
+            background: rgba(255, 255, 255, 0.05);
+        }
+
+        .model-option.active {
+            background: rgba(59, 130, 246, 0.15);
+            color: var(--primary);
+        }
+
+        .model-option svg {
+            width: 20px;
+            height: 20px;
+        }
+
+        .model-meta {
+            display: flex;
+            flex-direction: column;
+            align-items: flex-start;
+            text-align: left;
+        }
+
+        .model-name {
+            font-weight: 600;
+            font-size: 14px;
+        }
+
+        .model-desc {
+            font-size: 11px;
+            opacity: 0.7;
+        }
+
+        /* Desktop Layout */
+        @media (min-width: 768px) {
+            .video-container {
+                border-radius: 24px;
+                max-width: 1280px;
+                aspect-ratio: 16/9;
+                max-height: 80vh;
+            }
+
+            .video-wrapper {
+                padding: 20px;
+            }
+
+            #video,
+            #canvas {
+                object-fit: contain;
+                border-radius: 24px;
+            }
+
+            /* Horizontal Layout for Desktop */
+            .dropup-menu {
+                flex-direction: row;
+                width: 500px;
+                padding: 12px;
+            }
+
+            .model-option {
+                flex-direction: row;
+                text-align: left;
+            }
+        }
+
+        /* Mobile Layout */
+        @media (max-width: 767px) {
+            .video-container {
+                border-radius: 0;
+            }
+
+            /* Vertical Layout for Mobile */
+            .dropup-menu {
+                flex-direction: column;
+                width: calc(100% - 32px);
+                /* Full width minus margins */
+                bottom: 90px;
+            }
+
+            .model-option {
+                width: 100%;
+                justify-content: flex-start;
+                padding: 16px;
+            }
+
+            .control-btn {
+                width: 56px;
+                height: 56px;
+            }
+        }
+
+        /* Placeholder */
+        .placeholder-state {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            text-align: center;
+            color: var(--text-muted);
+            pointer-events: none;
+        }
+
+        .placeholder-state svg {
+            width: 64px;
+            height: 64px;
+            margin-bottom: 16px;
+            opacity: 0.5;
+        }
+    </style>
+</head>
+
+<body>
+
+    <div class="top-bar">
+        <div class="app-title">Live Object Detection</div>
+    </div>
+
+    <div class="video-wrapper">
+        <div class="video-container" id="videoContainer">
+            <video id="video" autoplay playsinline muted></video>
+            <canvas id="canvas"></canvas>
+
+            <div class="placeholder-state" id="placeholder">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round"
+                    stroke-linejoin="round">
+                    <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path>
+                    <circle cx="12" cy="13" r="4"></circle>
+                </svg>
+                <p>Ready to start</p>
+            </div>
+
+            <div class="overlay-info">
+                <div class="badge">
+                    <div class="dot" id="statusDot"></div>
+                    <span id="statusText">Disconnected</span>
+                </div>
+                <div class="badge" style="color: var(--primary);">
+                    <span id="fpsDisplay">0 FPS</span>
+                </div>
+                <div class="badge" id="modelBadge">
+                    <span id="currentModelName">YOLO Large</span>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="controls-bar">
+        <!-- Toggle Camera -->
+        <button class="control-btn primary" id="cameraBtn" onclick="toggleCamera()">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M23 7l-7 5 7 5V7z"></path>
+                <rect x="1" y="5" width="15" height="14" rx="2" ry="2"></rect>
+            </svg>
+        </button>
+
+        <!-- Model Switcher -->
+        <div class="model-selector-container">
+            <button class="control-btn" id="modelBtn" onclick="toggleModelMenu()">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round"
+                    stroke-linejoin="round">
+                    <polygon points="12 2 2 7 12 12 22 7 12 2"></polygon>
+                    <polyline points="2 17 12 22 22 17"></polyline>
+                    <polyline points="2 12 12 17 22 12"></polyline>
+                </svg>
+            </button>
+
+            <div class="dropup-menu" id="modelMenu">
+                <!-- YOLO Small -->
+                <button class="model-option" id="btn-yolo_nano" onclick="switchModel('yolo_nano')">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round"
+                        stroke-linejoin="round">
+                        <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"></path>
+                    </svg>
+                    <div class="model-meta">
+                        <span class="model-name">Small</span>
+                        <span class="model-desc">Ultra Fast</span>
+                    </div>
+                </button>
+
+                <!-- YOLO Large -->
+                <button class="model-option active" id="btn-yolo_large" onclick="switchModel('yolo_large')">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round"
+                        stroke-linejoin="round">
+                        <circle cx="12" cy="12" r="10"></circle>
+                        <line x1="22" y1="12" x2="18" y2="12"></line>
+                        <line x1="6" y1="12" x2="2" y2="12"></line>
+                        <line x1="12" y1="6" x2="12" y2="2"></line>
+                        <line x1="12" y1="22" x2="12" y2="18"></line>
+                    </svg>
+                    <div class="model-meta">
+                        <span class="model-name">Large</span>
+                        <span class="model-desc">Accurate</span>
+                    </div>
+                </button>
+
+            </div>
+        </div>
+
+        <!-- Stop Button -->
+        <button class="control-btn danger" id="stopBtn" onclick="stopDetection()" disabled>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="18" y1="6" x2="6" y2="18"></line>
+                <line x1="6" y1="6" x2="18" y2="18"></line>
+            </svg>
+        </button>
+    </div>
+
+    <script>
+        // State
+        let video, canvas, ctx;
+        let ws = null;
+        let isDetecting = false;
+        let currentModel = 'yolo_large';
+        let frameCount = 0;
+        let lastFpsTime = Date.now();
+        const SEND_WIDTH = 640;
+        const SEND_HEIGHT = 480;
+
+        // Palette
+        const palette = ['#3b82f6', '#22c55e', '#eab308', '#ef4444', '#a855f7', '#ec4899'];
+        const labelColors = {};
+
+        function getColor(label) {
+            if (!labelColors[label]) {
+                labelColors[label] = palette[Object.keys(labelColors).length % palette.length];
+            }
+            return labelColors[label];
+        }
+
+        async function init() {
+            video = document.getElementById('video');
+            canvas = document.getElementById('canvas');
+            ctx = canvas.getContext('2d');
+
+            // Initial model fetch
+            try {
+                const res = await fetch('/list_models');
+                const data = await res.json();
+                updateModelUI(data.current);
+            } catch (e) { console.error(e); }
+        }
+
+        // Toggle UI Menu
+        function toggleModelMenu() {
+            document.getElementById('modelMenu').classList.toggle('open');
+        }
+
+        // Close menu on outside click
+        document.addEventListener('click', (e) => {
+            const menu = document.getElementById('modelMenu');
+            const btn = document.getElementById('modelBtn');
+            if (menu.classList.contains('open') && !menu.contains(e.target) && !btn.contains(e.target)) {
+                menu.classList.remove('open');
+            }
+        });
+
+        // Switch Model API
+        async function switchModel(mode) {
+            if (mode === currentModel) return toggleModelMenu();
+
+            // UI Feedback
+            document.getElementById('statusText').textContent = 'Switching...';
+
+            try {
+                const res = await fetch('/switch_model', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ mode })
+                });
+                const data = await res.json();
+                if (data.status === 'success') {
+                    updateModelUI(mode);
+                    document.getElementById('statusText').textContent = isDetecting ? 'Connected' : 'Ready';
+                }
+            } catch (e) {
+                console.error(e);
+                document.getElementById('statusText').textContent = 'Error Switching';
+            }
+            toggleModelMenu();
+        }
+
+        function updateModelUI(mode) {
+            currentModel = mode;
+            // Update buttons state
+            document.querySelectorAll('.model-option').forEach(btn => btn.classList.remove('active'));
+            document.getElementById(`btn-${mode}`).classList.add('active');
+
+            // Update badge
+            const names = { 'yolo_nano': 'Small', 'yolo_large': 'Large' };
+            document.getElementById('currentModelName').textContent = names[mode] || mode;
+        }
+
+        async function toggleCamera() {
+            if (isDetecting) stopDetection();
+            else await startDetection();
+        }
+
+        async function startDetection() {
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({
+                    video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } }
+                });
+                video.srcObject = stream;
+                await video.play();
+
+                // Setup Canvas
+                canvas.width = video.videoWidth;
+                canvas.height = video.videoHeight;
+
+                // UI Updates
+                document.getElementById('placeholder').style.display = 'none';
+                document.getElementById('stopBtn').disabled = false;
+                document.getElementById('cameraBtn').style.display = 'none'; // Hide camera btn while active
+
+                connectWebSocket();
+                isDetecting = true;
+            } catch (err) {
+                alert('Camera Error: ' + err.message);
+            }
+        }
+
+        function stopDetection() {
+            isDetecting = false;
+            if (ws) { ws.close(); ws = null; }
+            if (video.srcObject) {
+                video.srcObject.getTracks().forEach(t => t.stop());
+                video.srcObject = null;
+            }
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // UI Reset
+            document.getElementById('placeholder').style.display = 'block';
+            document.getElementById('stopBtn').disabled = true;
+            document.getElementById('cameraBtn').style.display = 'flex';
+            document.getElementById('statusDot').classList.remove('active');
+            document.getElementById('statusText').textContent = 'Disconnected';
+            document.getElementById('fpsDisplay').textContent = '0 FPS';
+        }
+
+        function connectWebSocket() {
+            const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+            ws = new WebSocket(`${proto}//${location.host}/ws/detect`);
+
+            ws.onopen = () => {
+                document.getElementById('statusDot').classList.add('active');
+                document.getElementById('statusText').textContent = 'Connected';
+                sendFrame();
+            };
+
+            ws.onmessage = (e) => {
+                const data = JSON.parse(e.data);
+                if (data.detections) drawDetections(data.detections);
+                updateFPS();
+                if (isDetecting) requestAnimationFrame(sendFrame);
+            };
+
+            ws.onclose = () => {
+                if (isDetecting) setTimeout(connectWebSocket, 1000);
+            }
+        }
+
+        function sendFrame() {
+            if (!ws || ws.readyState !== WebSocket.OPEN) return;
+
+            // Downscale for performance
+            const tempCanvas = document.createElement('canvas');
+            tempCanvas.width = SEND_WIDTH;
+            tempCanvas.height = SEND_HEIGHT;
+            tempCanvas.getContext('2d').drawImage(video, 0, 0, SEND_WIDTH, SEND_HEIGHT);
+
+            ws.send(JSON.stringify({ image: tempCanvas.toDataURL('image/jpeg', 0.5) }));
+        }
+
+        function drawDetections(detections) {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            const scaleX = canvas.width / SEND_WIDTH;
+            const scaleY = canvas.height / SEND_HEIGHT;
+
+            detections.forEach(det => {
+                const [x, y, w, h] = det.bbox;
+                const sx = x * scaleX;
+                const sy = y * scaleY;
+                const sw = w * scaleX;
+                const sh = h * scaleY;
+                const color = getColor(det.label);
+
+                // Draw Box
+                ctx.strokeStyle = color;
+                ctx.lineWidth = 3;
+                ctx.lineJoin = 'round';
+                ctx.beginPath();
+                ctx.roundRect(sx, sy, sw, sh, 8);
+                ctx.stroke();
+
+                // Draw Label Background
+                ctx.font = '600 14px Inter, sans-serif';
+                const text = `${det.label} ${Math.round(det.confidence * 100)}%`;
+                const metrics = ctx.measureText(text);
+                const pad = 6;
+                const tx = sx;
+                const ty = sy - 28;
+
+                ctx.fillStyle = color;
+                ctx.beginPath();
+                ctx.roundRect(tx, ty, metrics.width + (pad * 2), 24, 6);
+                ctx.fill();
+
+                // Draw Text
+                ctx.fillStyle = '#fff';
+                ctx.fillText(text, tx + pad, ty + 17);
+            });
+        }
+
+        function updateFPS() {
+            frameCount++;
+            if (Date.now() - lastFpsTime >= 1000) {
+                document.getElementById('fpsDisplay').textContent = `${frameCount} FPS`;
+                frameCount = 0;
+                lastFpsTime = Date.now();
+            }
+        }
+
+        window.onload = init;
+    </script>
+</body>
+
+</html>

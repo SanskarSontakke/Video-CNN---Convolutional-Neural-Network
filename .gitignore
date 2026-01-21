@@ -1,0 +1,54 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+
+# Virtual Environments
+venv/
+env/
+ENV/
+.env
+.venv/
+
+# IDEs
+.vscode/
+.idea/
+
+# Large Model Weights (too big for standard git)
+*.pt
+*.pth
+*.onnx
+*.tflite
+checkpoints/
+
+# Data & Logs
+training_data/
+logs/
+*.log
+
+# Secrets (CRITICAL)
+*.pem
+key.pem
+cert.pem
+
+# OS generated files
+.DS_Store
+Thumbs.db
