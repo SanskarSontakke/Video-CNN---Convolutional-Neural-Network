@@ -171,13 +171,25 @@ class ObjectDetectionDataset(Dataset):
         """
         Encode bounding box annotations to YOLO grid format.
         
+        This method converts standard bounding boxes (x, y, w, h) into the specific
+        SxS grid format required by the YOLO loss function.
+
+        The Logic:
+        1. Normalize coordinates to 0-1 range relative to image size
+        2. Identify which of the S*S grid cells is responsible for detecting the object
+           (based on where the center of the object falls)
+        3. Calculate coordinates relative to that specific grid cell
+
         Args:
             annotations: List of {"x", "y", "width", "height", "label"}
             original_w: Original image width
             original_h: Original image height
         
         Returns:
-            Target tensor of shape (S, S, 5 + C)
+            Target tensor of shape (S, S, 5 + C) where:
+            - S = grid size
+            - 5 = (x_cell, y_cell, w_img, h_img, confidence)
+            - C = class probabilities
         """
         S = self.grid_size
         C = self.num_classes
@@ -186,25 +198,28 @@ class ObjectDetectionDataset(Dataset):
         target = torch.zeros((S, S, 5 + C))
         
         for ann in annotations:
-            # Get box coordinates (relative to image)
-            x = ann["x"] / original_w  # Normalize to 0-1
+            # 1. Normalize box coordinates (relative to whole image 0-1)
+            x = ann["x"] / original_w
             y = ann["y"] / original_h
             w = ann["width"] / original_w
             h = ann["height"] / original_h
             
-            # Calculate center point
+            # 2. Calculate center point of the box
             center_x = x + w / 2
             center_y = y + h / 2
             
-            # Determine which grid cell the center falls into
+            # 3. Determine which grid cell the center falls into
+            #    Multiplying by S scales the 0-1 coord to 0-S
+            #    The integer part gives the grid index
             grid_x = int(center_x * S)
             grid_y = int(center_y * S)
             
-            # Clamp to valid grid indices
+            # Clamp to valid grid indices to avoid out-of-bounds errors
             grid_x = min(grid_x, S - 1)
             grid_y = min(grid_y, S - 1)
             
-            # Calculate position relative to cell
+            # 4. Calculate position relative to the cell top-left corner
+            #    This allows the model to predict fine-grained offsets within the cell
             x_cell = center_x * S - grid_x
             y_cell = center_y * S - grid_y
             
@@ -212,14 +227,15 @@ class ObjectDetectionDataset(Dataset):
             label = ann.get("label", "Watch")
             class_idx = self.class_to_idx.get(label, 0)
             
-            # Set target for this cell (if not already occupied)
+            # 5. Set target for this cell (if not already occupied)
+            #    Note: Simple YOLO limitation - only one object per cell
             if target[grid_y, grid_x, 4] == 0:  # Check confidence
-                target[grid_y, grid_x, 0] = x_cell  # x relative to cell
-                target[grid_y, grid_x, 1] = y_cell  # y relative to cell
-                target[grid_y, grid_x, 2] = w       # width (image-relative)
-                target[grid_y, grid_x, 3] = h       # height (image-relative)
-                target[grid_y, grid_x, 4] = 1       # confidence (object present)
-                target[grid_y, grid_x, 5 + class_idx] = 1  # class one-hot
+                target[grid_y, grid_x, 0] = x_cell  # x relative to cell (0-1)
+                target[grid_y, grid_x, 1] = y_cell  # y relative to cell (0-1)
+                target[grid_y, grid_x, 2] = w       # width (relative to image, 0-1)
+                target[grid_y, grid_x, 3] = h       # height (relative to image, 0-1)
+                target[grid_y, grid_x, 4] = 1       # confidence (object present = 1)
+                target[grid_y, grid_x, 5 + class_idx] = 1  # class one-hot encoding
         
         return target
 

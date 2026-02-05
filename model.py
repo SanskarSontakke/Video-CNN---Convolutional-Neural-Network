@@ -291,6 +291,17 @@ class SimpleCNNObjectDetector(nn.Module):
         """
         Convert raw network output to bounding box predictions.
         
+        Decodes the SxS grid output back into image coordinates.
+
+        The Process:
+        1. Iterate through every grid cell (i, j)
+        2. Check confidence score (sigmoid(cell[4]))
+        3. If confidence > threshold:
+           - Retrieve relative box coordinates (x_cell, y_cell)
+           - Convert to absolute image coordinates: x = (j + x_cell) / S
+           - Retrieve width/height
+           - Identify class with highest probability
+
         Args:
             output: Network output of shape (batch, S, S, 5+C)
             confidence_threshold: Minimum confidence to consider a detection
@@ -340,7 +351,7 @@ class SimpleCNNObjectDetector(nn.Module):
                         h = torch.sigmoid(cell[3]).item()
                         
                         # Convert from cell-relative to image-relative
-                        # Add cell offset and normalize by grid size
+                        # Formula: (Grid Index + Offset) / Total Grids
                         x = (j + x_cell) / self.S
                         y = (i + y_cell) / self.S
                         
@@ -418,7 +429,12 @@ class IndoorObjectDetector(nn.Module):
         return x.permute(0, 2, 3, 1)  # (B, S, S, 5+C)
     
     def decode_predictions(self, output, confidence_threshold=0.5):
-        """Decode model output to bounding boxes with class labels."""
+        """
+        Decode model output to bounding boxes with class labels.
+
+        See SimpleCNNObjectDetector.decode_predictions for detailed logic.
+        This implementation is identical but uses the class-specific labels.
+        """
         output = output.cpu() if output.is_cuda else output
         batch_size = output.size(0)
         detections = []
@@ -435,6 +451,8 @@ class IndoorObjectDetector(nn.Module):
                         y_cell = torch.sigmoid(cell[1]).item()
                         w = torch.sigmoid(cell[2]).item()
                         h = torch.sigmoid(cell[3]).item()
+
+                        # Convert to global image coordinates
                         x = (j + x_cell) / self.S
                         y = (i + y_cell) / self.S
                         
