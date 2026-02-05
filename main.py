@@ -306,26 +306,29 @@ def calculate_iou(box1, box2):
     """
     Calculate Intersection over Union (IoU) between two boxes.
     Boxes are in format [x, y, width, height] where x,y is top-left corner.
+
+    IoU = Area of Intersection / Area of Union
     """
-    # Convert to [x1, y1, x2, y2] format
+    # Convert to [x1, y1, x2, y2] format for easier overlap calculation
     x1_1, y1_1 = box1[0], box1[1]
     x2_1, y2_1 = box1[0] + box1[2], box1[1] + box1[3]
     
     x1_2, y1_2 = box2[0], box2[1]
     x2_2, y2_2 = box2[0] + box2[2], box2[1] + box2[3]
     
-    # Calculate intersection
+    # Calculate intersection coordinates
     x1_i = max(x1_1, x1_2)
     y1_i = max(y1_1, y1_2)
     x2_i = min(x2_1, x2_2)
     y2_i = min(y2_1, y2_2)
     
+    # Check if there is an intersection
     if x2_i < x1_i or y2_i < y1_i:
         return 0.0
     
     intersection = (x2_i - x1_i) * (y2_i - y1_i)
     
-    # Calculate union
+    # Calculate union area
     area1 = box1[2] * box1[3]
     area2 = box2[2] * box2[3]
     union = area1 + area2 - intersection
@@ -335,34 +338,41 @@ def calculate_iou(box1, box2):
 
 def non_maximum_suppression(detections, iou_threshold=0.4):
     """
-    Apply Non-Maximum Suppression to filter overlapping detections.
+    Apply Non-Maximum Suppression (NMS) to filter overlapping detections.
+
+    NMS is a post-processing step to remove duplicate bounding boxes for the same object.
     
-    This keeps only the highest confidence box when multiple boxes
-    overlap significantly (IoU > threshold).
+    Logic:
+    1. Sort all detections by confidence score (highest to lowest).
+    2. Pick the detection with the highest confidence as "best".
+    3. Compare "best" with all other detections.
+    4. Remove any detection that overlaps significantly (IoU > threshold) with "best".
+    5. Repeat until no detections remain.
     
     Args:
         detections: List of detection dicts with 'bbox' and 'confidence'
-        iou_threshold: Boxes with IoU above this are considered duplicates
+        iou_threshold: Overlap threshold. Boxes with IoU > this are suppressed.
     
     Returns:
-        Filtered list of detections
+        Filtered list of unique detections
     """
     if len(detections) == 0:
         return []
     
-    # Sort by confidence (highest first)
+    # 1. Sort by confidence (highest first)
     sorted_dets = sorted(detections, key=lambda x: x['confidence'], reverse=True)
     
     keep = []
     while sorted_dets:
-        # Keep the highest confidence detection
+        # 2. Keep the highest confidence detection
         best = sorted_dets.pop(0)
         keep.append(best)
         
-        # Remove detections that overlap too much with the kept one
+        # 3. Remove detections that overlap too much with the kept one
         remaining = []
         for det in sorted_dets:
             iou = calculate_iou(best['bbox'], det['bbox'])
+            # If IoU is low, it's likely a different object, so keep it for next round
             if iou < iou_threshold:
                 remaining.append(det)
         
@@ -399,6 +409,11 @@ def run_inference(image: Image.Image) -> dict:
     """
     Run object detection inference on the provided image using the active model.
     
+    Supports:
+    1. YOLO-World: High-performance open-vocabulary detection.
+    2. Custom CNN: Educational model trained from scratch.
+    3. Dummy Mode: Random detections for UI testing when no model is loaded.
+
     Args:
         image (Image.Image): The input PIL image to analyze.
         
@@ -414,14 +429,13 @@ def run_inference(image: Image.Image) -> dict:
     model_type = config.get("type", "yolo")
     original_width, original_height = image.size
     
-    # print(f"DEBUG: Inference called. Mode: {CURRENT_MODEL_MODE}, Type: {model_type}", flush=True)
-    
     # If model not trained/loaded, return dummy detection
     if not model_trained:
         return generate_dummy_detection(original_width, original_height)
     
     # ========== YOLO-WORLD INFERENCE ==========
     if model_type == "yolo" and YOLO_MODEL is not None:
+        # Run inference using Ultralytics YOLO API
         results = YOLO_MODEL(image, 
                            conf=config['conf'], 
                            imgsz=config['imgsz'],
@@ -432,6 +446,7 @@ def run_inference(image: Image.Image) -> dict:
         for result in results:
             boxes = result.boxes
             for box in boxes:
+                # Get coordinates in [x1, y1, x2, y2] format
                 x1, y1, x2, y2 = box.xyxy[0].tolist()
                 conf = box.conf[0].item()
                 cls_id = int(box.cls[0].item())
@@ -455,29 +470,40 @@ def run_inference(image: Image.Image) -> dict:
 
     
     # Fallback: no model loaded
+    # NOTE: The custom model inference block below is currently unreachable
+    # because CURRENT_MODEL_MODE defaults to YOLO and model_trained prevents execution if false.
+    # To use the custom model, one would need to switch mode/logic to support 'custom' type.
     return generate_dummy_detection(original_width, original_height)
 
     
     # ========== CUSTOM MODEL INFERENCE ==========
+    # This block handles inference for the educational SimpleCNNObjectDetector
     input_tensor = preprocess_image(image)
     
     with torch.no_grad():
         output = model(input_tensor)
     
+    # Decode raw grid output to bounding boxes
     predictions = model.decode_predictions(output, CONFIDENCE_THRESHOLD)
     
     detections = []
     for pred in predictions[0]:
         bbox = pred["bbox"]
+
+        # Convert relative (0-1) coordinates to absolute pixels
         center_x = max(0.0, min(1.0, bbox[0])) * original_width
         center_y = max(0.0, min(1.0, bbox[1])) * original_height
         width = max(0.01, min(1.0, bbox[2])) * original_width
         height = max(0.01, min(1.0, bbox[3])) * original_height
+
         x = center_x - width / 2
         y = center_y - height / 2
+
+        # Clamp to image boundaries
         x = max(0, min(x, original_width - width))
         y = max(0, min(y, original_height - height))
         
+        # Filter out very small or very large boxes (often noise)
         if width < 20 or height < 20:
             continue
         if (width / original_width) > 0.95 and (height / original_height) > 0.95:
@@ -489,6 +515,7 @@ def run_inference(image: Image.Image) -> dict:
             "confidence": round(pred["confidence"], 3)
         })
     
+    # Apply NMS to remove duplicate boxes
     filtered_detections = non_maximum_suppression(detections, iou_threshold=0.4)
     
     return {

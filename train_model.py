@@ -62,7 +62,12 @@ class TrainingConfig:
 CONFIG = TrainingConfig()
 
 def get_dataset_path():
-    """Get dataset path - download if needed."""
+    """
+    Get dataset path - download if needed.
+
+    Uses kagglehub to download the 'indoor-object-detection' dataset.
+    This dataset contains images and YOLO-formatted labels for 10 indoor object classes.
+    """
     import kagglehub
     print("📥 Checking/downloading dataset from Kaggle...")
     path = kagglehub.dataset_download("thepbordin/indoor-object-detection")
@@ -105,7 +110,14 @@ class IndoorObjectDetector(nn.Module):
 # ============================================================
 
 class IndoorObjectsDataset(Dataset):
-    """Dataset loader for YOLO format annotations."""
+    """
+    Dataset loader for YOLO format annotations.
+
+    Handles loading images and corresponding .txt label files in YOLO format:
+    <class_id> <x_center> <y_center> <width> <height>
+
+    All coordinates in the label files are normalized (0-1).
+    """
     
     def __init__(self, data_dir: str, grid_size: int = 7, num_classes: int = 10, input_size: int = 224):
         self.data_dir = Path(data_dir)
@@ -113,6 +125,7 @@ class IndoorObjectsDataset(Dataset):
         self.num_classes = num_classes
         self.input_size = input_size
         
+        # Standard ImageNet normalization
         self.transform = transforms.Compose([
             transforms.Resize((input_size, input_size)),
             transforms.ToTensor(),
@@ -124,7 +137,12 @@ class IndoorObjectsDataset(Dataset):
         print(f"📊 Found {len(self.samples)} training samples")
     
     def _find_samples(self) -> List[Tuple[Path, Path]]:
-        """Find image-label pairs."""
+        """
+        Find image-label pairs.
+
+        Scans common directory structures to pair images with their labels.
+        This robustness helps when the dataset structure varies (flat vs nested).
+        """
         samples = []
         
         # Look for images in common folder structures
@@ -145,7 +163,14 @@ class IndoorObjectsDataset(Dataset):
         return samples
     
     def _find_label(self, img_path: Path) -> Optional[Path]:
-        """Find label file for an image."""
+        """
+        Find label file for an image.
+
+        Checks multiple standard locations for the label file relative to the image:
+        1. ../labels/ (Parallel labels directory)
+        2. ./ (Same directory)
+        3. ../train/labels/ (Nested structure)
+        """
         label_name = img_path.stem + '.txt'
         
         # Try different label locations

@@ -10,6 +10,8 @@ Video DQN - Convolutional Neural Network/
 ├── model.py              # Custom CNN model definitions
 ├── dataset.py            # Dataset handling
 ├── trainer.py            # Training loop and logic
+├── train_model.py        # Standalone training script for Indoor Objects
+├── generate_cert.py      # SSL Certificate generator for HTTPS
 ├── requirements.txt      # Python dependencies
 ├── static/               # Frontend assets (HTML/CSS/JS)
 │   └── index.html        # Gemini‑Live style UI
@@ -22,7 +24,15 @@ Video DQN - Convolutional Neural Network/
 - Python 3.9+ with `pip`
 - Node.js 18+ (optional for serving static files via a dev server)
 
-### Running the Application
+### 1. Generate SSL Certificates
+Since the application uses camera access, it requires HTTPS (or localhost). Generate self-signed certificates:
+
+```bash
+python generate_cert.py
+```
+This will create `cert.pem` and `key.pem`.
+
+### 2. Running the Application
 
 ```bash
 # Install dependencies
@@ -56,10 +66,27 @@ The page will automatically connect to the backend WebSocket at `wss://localhost
 ## 🧠 Model Details
 - **YOLO‑World** models (`yolov8n-worldv2.pt`, `yolov8x-worldv2.pt`) – custom vocabulary limited to `person` for now.
 - **Grounding DINO** (`IDEA-Research/grounding-dino-base`) – uses a text prompt derived from the custom classes list, enabling open‑vocabulary detection.
+- **Custom CNN** (`model.py`) - An educational implementation of a YOLO-like architecture trained from scratch.
 
 All models share a common API:
 - `GET /list_models` – returns available models and the currently active one.
 - `POST /switch_model` – switches the active model on‑the‑fly, clearing GPU memory.
+
+## 🏋️ Standalone Training (Indoor Objects)
+
+To train a custom model on the "Indoor Object Detection" dataset (10 classes) using `train_model.py`:
+
+```bash
+python train_model.py
+```
+
+This script will:
+1. Automatically download the dataset from Kaggle.
+2. Parse the YOLO-formatted annotations.
+3. Train the `IndoorObjectDetector` (defined in `model.py`).
+4. Save checkpoints to `checkpoints/indoor_objects_detector.pth`.
+
+**Classes**: door, openedDoor, cabinetDoor, refrigeratorDoor, window, chair, table, cabinet, sofa, pole.
 
 ## 🔧 Configuration
 The backend reads the following environment variables (default values shown):

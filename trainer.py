@@ -95,6 +95,25 @@ class YOLOLoss(nn.Module):
         """
         Calculate YOLO loss.
         
+        The loss calculation is divided into three parts:
+
+        1. Coordinate Loss (Localization):
+           - Penalizes errors in bounding box position (x, y) and size (w, h).
+           - Only calculated for grid cells that actually contain an object.
+           - We use square root of w, h to make the loss less sensitive to small
+             errors in large boxes vs small boxes.
+
+        2. Confidence Loss (Objectness):
+           - Penalizes the 'confidence' score prediction.
+           - For object cells: we want confidence -> 1
+           - For no-object cells: we want confidence -> 0
+           - We down-weight the no-object loss (lambda_noobj) because most cells
+             are empty, and we don't want them to overwhelm the training.
+
+        3. Classification Loss:
+           - Standard cross-entropy loss for class probabilities.
+           - Only calculated for cells containing objects.
+
         Args:
             predictions: Model output (batch, S, S, 5+C)
             targets: Ground truth (batch, S, S, 5+C)
@@ -115,21 +134,25 @@ class YOLOLoss(nn.Module):
         target_conf = targets[..., 4:5]
         target_class = targets[..., 5:]
         
-        # Object mask: cells containing objects
-        obj_mask = target_conf > 0.5          # (batch, S, S, 1)
-        noobj_mask = target_conf <= 0.5
+        # Create masks to separate cells with objects vs empty cells
+        # target_conf is 1 if object present, 0 otherwise
+        obj_mask = target_conf > 0.5          # Shape: (batch, S, S, 1)
+        noobj_mask = target_conf <= 0.5       # Shape: (batch, S, S, 1)
         
-        # ===== COORDINATE LOSS =====
-        # Only compute for cells with objects
+        # ===== COORDINATE LOSS (Localization) =====
+        # Only compute for cells with objects (masked by obj_mask)
         coord_loss = torch.tensor(0.0, device=predictions.device)
         if obj_mask.sum() > 0:
-            # XY loss (center coordinates)
+            # XY loss: Sum of squared errors for center coordinates
+            # We apply sigmoid to predictions to ensure they are in 0-1 range (relative to cell)
             xy_loss = self.mse(
                 torch.sigmoid(pred_xy[obj_mask.expand_as(pred_xy)]),
                 target_xy[obj_mask.expand_as(target_xy)]
             )
             
-            # WH loss (use sqrt for stability, as in original YOLO)
+            # WH loss: Sum of squared errors for width and height
+            # We use square root to stabilize training for boxes of different sizes
+            # (small deviation in large box matters less than in small box)
             wh_loss = self.mse(
                 torch.sqrt(torch.sigmoid(pred_wh[obj_mask.expand_as(pred_wh)]) + 1e-6),
                 torch.sqrt(target_wh[obj_mask.expand_as(target_wh)] + 1e-6)
@@ -137,8 +160,9 @@ class YOLOLoss(nn.Module):
             
             coord_loss = self.lambda_coord * (xy_loss + wh_loss)
         
-        # ===== CONFIDENCE LOSS =====
-        # Object confidence (for cells with objects)
+        # ===== CONFIDENCE LOSS (Objectness) =====
+        # 1. Object confidence loss (for cells WITH objects)
+        #    We want the model to predict confidence = 1
         conf_obj_loss = torch.tensor(0.0, device=predictions.device)
         if obj_mask.sum() > 0:
             conf_obj_loss = self.bce(
@@ -146,7 +170,9 @@ class YOLOLoss(nn.Module):
                 torch.ones_like(pred_conf[obj_mask])
             )
         
-        # No-object confidence (for cells without objects)
+        # 2. No-object confidence loss (for cells WITHOUT objects)
+        #    We want the model to predict confidence = 0
+        #    This is weighted down (lambda_noobj) because background cells dominate
         conf_noobj_loss = torch.tensor(0.0, device=predictions.device)
         if noobj_mask.sum() > 0:
             conf_noobj_loss = self.lambda_noobj * self.bce(
@@ -156,7 +182,8 @@ class YOLOLoss(nn.Module):
         
         conf_loss = conf_obj_loss + conf_noobj_loss
         
-        # ===== CLASS LOSS =====
+        # ===== CLASS LOSS (Classification) =====
+        # Only compute for cells with objects
         class_loss = torch.tensor(0.0, device=predictions.device)
         if obj_mask.sum() > 0 and self.C > 0:
             # Reshape for cross-entropy
@@ -164,7 +191,7 @@ class YOLOLoss(nn.Module):
             target_class_flat = target_class[obj_mask.squeeze(-1)]  # (N, C)
             
             if pred_class_flat.numel() > 0:
-                # Convert one-hot to class indices
+                # Convert one-hot to class indices for CrossEntropyLoss
                 target_indices = target_class_flat.argmax(dim=-1)
                 class_loss = self.ce(pred_class_flat, target_indices)
         
