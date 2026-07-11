@@ -234,10 +234,11 @@ class Trainer:
             lambda_noobj=config.lambda_noobj
         )
         
-        # Optimizer
-        self.optimizer = optim.Adam(
+        # Optimizer (AdamW adds decoupled weight decay for better generalization)
+        self.optimizer = optim.AdamW(
             self.model.parameters(),
-            lr=config.learning_rate
+            lr=config.learning_rate,
+            weight_decay=5e-4
         )
         
         # Learning rate scheduler
@@ -289,6 +290,8 @@ class Trainer:
             
             # Backward pass
             losses["total"].backward()
+            # Clip gradients to keep updates stable
+            torch.nn.utils.clip_grad_norm_(self.model.parameters(), 5.0)
             self.optimizer.step()
             
             # Accumulate losses

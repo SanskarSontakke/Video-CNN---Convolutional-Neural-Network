@@ -69,9 +69,13 @@ class ObjectDetectionDataset(Dataset):
         # Load annotations
         self.samples = self._load_annotations(annotations_file)
         
-        # Image transforms
+        # Image transforms. Color jitter (training only) varies brightness,
+        # contrast, and saturation without moving objects, so the bounding boxes
+        # stay valid and there is no inference-time cost.
+        jitter = [transforms.ColorJitter(brightness=0.2, contrast=0.2, saturation=0.2)] if augment else []
         self.transform = transforms.Compose([
             transforms.Resize((image_size, image_size)),
+            *jitter,
             transforms.ToTensor(),
         ])
         

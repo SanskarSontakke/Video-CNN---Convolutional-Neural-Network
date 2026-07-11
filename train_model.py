@@ -15,6 +15,7 @@ import sys
 import time
 import json
 import glob
+import random
 from pathlib import Path
 from dataclasses import dataclass
 from typing import List, Tuple, Optional
@@ -44,13 +45,13 @@ class TrainingConfig:
     num_classes: int = 10
     
     # Training
-    epochs: int = 10  # More epochs for better accuracy
+    epochs: int = 10
     batch_size: int = 32
-    learning_rate: float = 1.0  # Very high LR for aggressive learning
-    num_workers: int = 12
+    learning_rate: float = 1e-3   # Standard starting LR for Adam/AdamW
+    weight_decay: float = 5e-4    # L2 regularization to reduce overfitting
+    grad_clip: float = 5.0        # Max gradient norm (prevents unstable updates)
+    num_workers: int = 8          # Clamped to available CPU cores at runtime
 
-
-    
     # Model
     grid_size: int = 7
     input_size: int = 224
@@ -99,7 +100,25 @@ class IndoorObjectDetector(nn.Module):
             nn.Conv2d(512, 256, 3, padding=1), nn.ReLU(),
             nn.Conv2d(256, self.output_size, 1)
         )
-    
+
+        self._initialize_weights()
+
+    def _initialize_weights(self):
+        """
+        Kaiming (He) initialization for conv layers keeps activation variance
+        stable through a ReLU network, giving faster and more reliable
+        convergence than PyTorch's default uniform init. BatchNorm starts as an
+        identity transform.
+        """
+        for m in self.modules():
+            if isinstance(m, nn.Conv2d):
+                nn.init.kaiming_normal_(m.weight, mode='fan_out', nonlinearity='relu')
+                if m.bias is not None:
+                    nn.init.zeros_(m.bias)
+            elif isinstance(m, nn.BatchNorm2d):
+                nn.init.ones_(m.weight)
+                nn.init.zeros_(m.bias)
+
     def forward(self, x):
         x = self.features(x)
         x = self.detector(x)
@@ -119,19 +138,27 @@ class IndoorObjectsDataset(Dataset):
     All coordinates in the label files are normalized (0-1).
     """
     
-    def __init__(self, data_dir: str, grid_size: int = 7, num_classes: int = 10, input_size: int = 224):
+    def __init__(self, data_dir: str, grid_size: int = 7, num_classes: int = 10,
+                 input_size: int = 224, augment: bool = True):
         self.data_dir = Path(data_dir)
         self.grid_size = grid_size
         self.num_classes = num_classes
         self.input_size = input_size
-        
+        self.augment = augment
+
+        # Color jitter is a photometric augmentation: it changes pixel values
+        # but not object positions, so no bounding-box adjustment is needed.
+        # It runs on the CPU during data loading and adds no inference-time cost.
+        jitter = [transforms.ColorJitter(brightness=0.2, contrast=0.2, saturation=0.2)] if augment else []
+
         # Standard ImageNet normalization
         self.transform = transforms.Compose([
             transforms.Resize((input_size, input_size)),
+            *jitter,
             transforms.ToTensor(),
             transforms.Normalize([0.485, 0.456, 0.406], [0.229, 0.224, 0.225])
         ])
-        
+
         # Find all images
         self.samples = self._find_samples()
         print(f"📊 Found {len(self.samples)} training samples")
@@ -244,15 +271,22 @@ class IndoorObjectsDataset(Dataset):
     
     def __getitem__(self, idx):
         img_path, label_path = self.samples[idx]
-        
-        # Load image
+
+        # Load image and annotations
         image = Image.open(img_path).convert('RGB')
-        image = self.transform(image)
-        
-        # Load annotations
         annotations = self._parse_yolo_label(label_path)
+
+        # Random horizontal flip (training only). Mirroring the image also
+        # mirrors every box center: x_center -> 1 - x_center. This doubles the
+        # effective variety of viewpoints for free and costs nothing at inference.
+        if self.augment and random.random() < 0.5:
+            image = image.transpose(Image.FLIP_LEFT_RIGHT)
+            for ann in annotations:
+                ann['x'] = 1.0 - ann['x']
+
+        image = self.transform(image)
         target = self._create_target(annotations)
-        
+
         return image, target
 
 # ============================================================
@@ -270,46 +304,59 @@ class YOLOLoss(nn.Module):
         self.ce = nn.CrossEntropyLoss(reduction='sum')
     
     def forward(self, predictions, targets):
+        batch_size = predictions.size(0)
+        device = predictions.device
         obj_mask = targets[..., 4] == 1
         noobj_mask = targets[..., 4] == 0
-        
-        # Coordinate loss
-        coord_loss = self.mse(
-            predictions[..., :4][obj_mask],
-            targets[..., :4][obj_mask]
-        ) if obj_mask.sum() > 0 else torch.tensor(0.0)
-        
-        # Confidence loss
+
+        # ----- Localization loss (cells containing an object) -----
+        # The raw network outputs are unbounded, but the decoder squashes the box
+        # predictions with sigmoid before drawing them. Training must do the same,
+        # otherwise the model optimizes one space and is read in another. Width and
+        # height use a square root so a fixed error counts more on small boxes than
+        # on large ones (a small object shifting 10px matters more than a large one).
+        if obj_mask.sum() > 0:
+            pred_xy = torch.sigmoid(predictions[..., 0:2][obj_mask])
+            target_xy = targets[..., 0:2][obj_mask]
+            pred_wh = torch.sigmoid(predictions[..., 2:4][obj_mask])
+            target_wh = targets[..., 2:4][obj_mask]
+            xy_loss = self.mse(pred_xy, target_xy)
+            wh_loss = self.mse(torch.sqrt(pred_wh + 1e-6), torch.sqrt(target_wh + 1e-6))
+            coord_loss = xy_loss + wh_loss
+        else:
+            coord_loss = torch.zeros((), device=device)
+
+        # ----- Confidence / objectness loss -----
         conf_loss_obj = self.bce(
-            predictions[..., 4][obj_mask],
-            targets[..., 4][obj_mask]
-        ) if obj_mask.sum() > 0 else torch.tensor(0.0)
-        
+            predictions[..., 4][obj_mask], targets[..., 4][obj_mask]
+        ) if obj_mask.sum() > 0 else torch.zeros((), device=device)
+
         conf_loss_noobj = self.bce(
-            predictions[..., 4][noobj_mask],
-            targets[..., 4][noobj_mask]
-        ) if noobj_mask.sum() > 0 else torch.tensor(0.0)
-        
-        # Class loss
+            predictions[..., 4][noobj_mask], targets[..., 4][noobj_mask]
+        ) if noobj_mask.sum() > 0 else torch.zeros((), device=device)
+
+        # ----- Classification loss -----
         if obj_mask.sum() > 0:
             pred_classes = predictions[..., 5:][obj_mask]
             target_classes = targets[..., 5:][obj_mask].argmax(dim=-1)
             class_loss = self.ce(pred_classes, target_classes)
         else:
-            class_loss = torch.tensor(0.0)
-        
+            class_loss = torch.zeros((), device=device)
+
         total = (
             self.lambda_coord * coord_loss +
             conf_loss_obj +
             self.lambda_noobj * conf_loss_noobj +
             class_loss
         )
-        
+
+        # Normalize by batch size so loss magnitude (and the effective learning
+        # rate) does not depend on how many images are packed into a batch.
         return {
-            'total': total,
-            'coord': coord_loss,
-            'conf': conf_loss_obj + conf_loss_noobj,
-            'class': class_loss
+            'total': total / batch_size,
+            'coord': coord_loss / batch_size,
+            'conf': (conf_loss_obj + conf_loss_noobj) / batch_size,
+            'class': class_loss / batch_size
         }
 
 # ============================================================
@@ -335,8 +382,9 @@ def train():
     print(f"   Classes: {CONFIG.num_classes}")
     print(f"   Epochs: {CONFIG.epochs}")
     print(f"   Batch Size: {CONFIG.batch_size}")
-    print(f"   Learning Rate: {CONFIG.learning_rate}")
-    print(f"   Workers: {CONFIG.num_workers}")
+    print(f"   Learning Rate: {CONFIG.learning_rate} (cosine annealing)")
+    print(f"   Weight Decay: {CONFIG.weight_decay}")
+    print(f"   Workers: {min(CONFIG.num_workers, os.cpu_count() or 1)}")
     
     # Dataset
     dataset = IndoorObjectsDataset(
@@ -357,12 +405,14 @@ def train():
         return
 
     
+    # Don't spawn more data-loading workers than the machine has CPU cores
+    effective_workers = min(CONFIG.num_workers, os.cpu_count() or 1)
     dataloader = DataLoader(
         dataset,
         batch_size=CONFIG.batch_size,
         shuffle=True,
-        num_workers=CONFIG.num_workers,
-        pin_memory=True if device.type == 'cuda' else False
+        num_workers=effective_workers,
+        pin_memory=(device.type == 'cuda')
     )
     
     # Model
@@ -376,9 +426,18 @@ def train():
     params = sum(p.numel() for p in model.parameters())
     print(f"   Parameters: {params:,}")
     
-    # Loss & Optimizer
+    # Loss, optimizer, and LR scheduler
     criterion = YOLOLoss(num_classes=CONFIG.num_classes)
-    optimizer = optim.Adam(model.parameters(), lr=CONFIG.learning_rate)
+    # AdamW decouples weight decay from the gradient update (better regularization
+    # than plain Adam) at no extra cost.
+    optimizer = optim.AdamW(
+        model.parameters(),
+        lr=CONFIG.learning_rate,
+        weight_decay=CONFIG.weight_decay
+    )
+    # Cosine annealing smoothly lowers the LR toward zero over training, which
+    # usually reaches a lower final loss than holding the LR constant.
+    scheduler = optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=CONFIG.epochs)
     
     # Training
     print(f"\n{'='*60}")
@@ -409,6 +468,8 @@ def train():
             
             # Backward
             losses['total'].backward()
+            # Clip gradients so a single large batch can't destabilize training
+            torch.nn.utils.clip_grad_norm_(model.parameters(), CONFIG.grad_clip)
             optimizer.step()
             
             # Accumulate
@@ -430,7 +491,11 @@ def train():
         print(f"   Coord Loss: {epoch_coord/num_batches:.4f}")
         print(f"   Conf Loss:  {epoch_conf/num_batches:.4f}")
         print(f"   Class Loss: {epoch_class/num_batches:.4f}")
-    
+        print(f"   Learning Rate: {scheduler.get_last_lr()[0]:.6f}")
+
+        # Step the LR schedule once per epoch
+        scheduler.step()
+
     # Save model
     elapsed = time.time() - start_time
     model_path = os.path.join(CONFIG.checkpoint_dir, CONFIG.model_name)

@@ -62,11 +62,20 @@ Navigate to the `static/index.html` file in your browser (or serve it via a simp
 5. Frontend renders boxes on canvas in real time
 
 **Training** (`train_model.py`):
-Standalone script to train the custom CNN on the Indoor Object Detection dataset. Downloads data from Kaggle, parses YOLO annotations, and saves checkpoints.
+Standalone script to train the custom CNN on the Indoor Object Detection dataset. Downloads data from Kaggle, parses YOLO annotations, and saves checkpoints. Training applies a set of standard techniques to help the small model learn:
+
+- Kaiming (He) initialization on the convolutional layers
+- AdamW optimizer with weight decay and a cosine-annealing learning-rate schedule
+- Gradient clipping for stable updates
+- Light data augmentation (random horizontal flip and color jitter), applied only during training
+
+The bounding-box loss passes coordinate predictions through a sigmoid so that training optimizes the same values the decoder reads at inference time.
 
 ## Results / status
 
-Working demo with real-time detection at ~20–30 FPS (depends on hardware and model selection). The custom CNN converges but is slower than pre-trained models; included as a learning tool rather than a production detector.
+Working demo. Detection runs in real time over a WebSocket connection: the pre-trained YOLO models handle live inference, while the custom CNN is included as a learning tool rather than a production detector. Frame rate depends on the hardware and the selected model.
+
+<!-- TODO: add measured FPS / mAP once benchmarked on your own hardware -->
 
 ## License
 

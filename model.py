@@ -171,7 +171,32 @@ class SimpleCNNObjectDetector(nn.Module):
         # Final layer: Output S*S*(5+C) values
         # For 7x7 grid with 1 class: 7*7*6 = 294 outputs
         self.fc2 = nn.Linear(4096, self.S * self.S * self.output_per_cell)
-        
+
+        # Initialize weights for faster, more stable convergence
+        self._initialize_weights()
+
+    def _initialize_weights(self):
+        """
+        Apply sensible weight initialization.
+
+        Convolutional layers use Kaiming (He) initialization, which is the
+        recommended scheme for ReLU networks: it keeps the variance of
+        activations roughly constant across layers so gradients neither vanish
+        nor explode early in training. BatchNorm layers start as an identity
+        transform, and linear layers use a small normal distribution.
+        """
+        for m in self.modules():
+            if isinstance(m, nn.Conv2d):
+                nn.init.kaiming_normal_(m.weight, mode='fan_out', nonlinearity='relu')
+                if m.bias is not None:
+                    nn.init.zeros_(m.bias)
+            elif isinstance(m, nn.BatchNorm2d):
+                nn.init.ones_(m.weight)
+                nn.init.zeros_(m.bias)
+            elif isinstance(m, nn.Linear):
+                nn.init.normal_(m.weight, 0, 0.01)
+                nn.init.zeros_(m.bias)
+
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """
         Forward pass through the network.
@@ -422,7 +447,20 @@ class IndoorObjectDetector(nn.Module):
             nn.Conv2d(512, 256, 3, padding=1), nn.ReLU(),
             nn.Conv2d(256, self.output_size, 1)
         )
-    
+
+        self._initialize_weights()
+
+    def _initialize_weights(self):
+        """Kaiming initialization for conv layers, identity init for BatchNorm."""
+        for m in self.modules():
+            if isinstance(m, nn.Conv2d):
+                nn.init.kaiming_normal_(m.weight, mode='fan_out', nonlinearity='relu')
+                if m.bias is not None:
+                    nn.init.zeros_(m.bias)
+            elif isinstance(m, nn.BatchNorm2d):
+                nn.init.ones_(m.weight)
+                nn.init.zeros_(m.bias)
+
     def forward(self, x):
         x = self.features(x)
         x = self.detector(x)
