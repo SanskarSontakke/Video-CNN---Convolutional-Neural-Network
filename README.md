@@ -1,111 +1,73 @@
-# 🎯 Custom Object Detection System
+# Video CNN – Convolutional Neural Network
 
-A real-time multi‑model object detection system built with **FastAPI**, **YOLO‑World**, and **Grounding DINO**. The frontend mimics the Gemini Live UI with a full‑screen video feed, floating controls, and a sleek dark theme.
+An educational object detection system built with **FastAPI** and **PyTorch**. Implements a custom CNN from scratch to understand the fundamentals of convolutional neural networks, alongside pre-trained YOLO models. Real-time WebSocket-based detection with a web frontend.
 
-## 📁 Project Structure
+## What it does
 
+This project provides a complete object detection pipeline: a FastAPI backend that serves real-time video inference through WebSockets, multiple detection models (custom CNN, YOLO Nano, YOLO Large), and a web UI for interacting with the system. You can select models on the fly, stream video from your webcam, and see bounding boxes drawn in real time.
+
+## Why I built it
+
+To learn how convolutional neural networks work by implementing a YOLO-like detector from scratch. The project combines that educational effort with practical, pre-trained models to create a working end-to-end system.
+
+## Tech stack
+
+- **Backend**: FastAPI, PyTorch, Ultralytics YOLO, HuggingFace Transformers
+- **Frontend**: Vanilla HTML/CSS/JavaScript
+- **Protocol**: Secure WebSocket (wss://)
+
+## Getting started
+
+**Clone the repository:**
+```bash
+git clone https://github.com/SanskarSontakke/Video-CNN---Convolutional-Neural-Network.git
+cd Video-CNN---Convolutional-Neural-Network
 ```
-Video DQN - Convolutional Neural Network/
-├── main.py               # Server, model loading & inference
-├── model.py              # Custom CNN model definitions
-├── dataset.py            # Dataset handling
-├── trainer.py            # Training loop and logic
-├── train_model.py        # Standalone training script for Indoor Objects
-├── generate_cert.py      # SSL Certificate generator for HTTPS
-├── requirements.txt      # Python dependencies
-├── static/               # Frontend assets (HTML/CSS/JS)
-│   └── index.html        # Gemini‑Live style UI
-└── checkpoints/          # Saved model checkpoints
+
+**Install dependencies:**
+```bash
+pip install -r requirements.txt
 ```
 
-## 🚀 Quick Start
-
-### Prerequisites
-- Python 3.9+ with `pip`
-- Node.js 18+ (optional for serving static files via a dev server)
-
-### 1. Generate SSL Certificates
-Since the application uses camera access, it requires HTTPS (or localhost). Generate self-signed certificates:
-
+**Generate SSL certificates** (required for camera access):
 ```bash
 python generate_cert.py
 ```
-This will create `cert.pem` and `key.pem`.
 
-### 2. Running the Application
-
+**Start the server:**
 ```bash
-# Install dependencies
-pip install -r requirements.txt
-
-# Start the server (HTTPS on port 8443)
 python -m uvicorn main:app --host 0.0.0.0 --port 8443 --ssl-keyfile key.pem --ssl-certfile cert.pem
 ```
 
-The server will be reachable at `https://localhost:8443`.
+**Open the frontend:**
+Navigate to the `static/index.html` file in your browser (or serve it via a simple HTTP server). The page will auto-connect to `wss://localhost:8443/ws/detect`.
 
-### Accessing the UI
-Open the following file in a browser (or serve it via a simple HTTP server):
+## How it works
 
-```
-static/index.html
-```
+**Custom CNN Architecture** (in `model.py`):
+- Input: 224×224 RGB image
+- Output: 7×7 grid with bounding box predictions
+- Inspired by YOLO v1 but simplified for clarity
+- Trains from scratch on the "Indoor Object Detection" dataset (10 classes)
 
-The page will automatically connect to the backend WebSocket at `wss://localhost:8443/ws/detect`.
+**Pre-trained Models**:
+- YOLO Nano (yolov8s-worldv2.pt) – ultra-fast inference
+- YOLO Large (yolov8x-worldv2.pt) – balanced speed and accuracy
 
-## 🎮 How to Use
-1. **Start the backend** (see above).
-2. **Open `index.html`** in a modern browser.
-3. Click **Connect** to establish the WebSocket.
-4. Use the **model selector** (drop‑up menu) to switch between:
-   - **YOLO Nano** – ultra‑fast, lower accuracy.
-   - **YOLO Large** – balanced speed/accuracy.
-   - **Grounding DINO** – open‑vocabulary detection (slower).
-5. Click **Start Detection** to begin streaming video and see bounding boxes drawn in real‑time.
+**Backend Flow**:
+1. WebSocket connection established from client
+2. Video frames sent as base64-encoded JPEG
+3. Selected model runs inference on GPU/CPU
+4. Bounding boxes returned to client
+5. Frontend renders boxes on canvas in real time
 
-## 🧠 Model Details
-- **YOLO‑World** models (`yolov8n-worldv2.pt`, `yolov8x-worldv2.pt`) – custom vocabulary limited to `person` for now.
-- **Grounding DINO** (`IDEA-Research/grounding-dino-base`) – uses a text prompt derived from the custom classes list, enabling open‑vocabulary detection.
-- **Custom CNN** (`model.py`) - An educational implementation of a YOLO-like architecture trained from scratch.
+**Training** (`train_model.py`):
+Standalone script to train the custom CNN on the Indoor Object Detection dataset. Downloads data from Kaggle, parses YOLO annotations, and saves checkpoints.
 
-All models share a common API:
-- `GET /list_models` – returns available models and the currently active one.
-- `POST /switch_model` – switches the active model on‑the‑fly, clearing GPU memory.
+## Results / status
 
-## 🏋️ Standalone Training (Indoor Objects)
+Working demo with real-time detection at ~20–30 FPS (depends on hardware and model selection). The custom CNN converges but is slower than pre-trained models; included as a learning tool rather than a production detector.
 
-To train a custom model on the "Indoor Object Detection" dataset (10 classes) using `train_model.py`:
+## License
 
-```bash
-python train_model.py
-```
-
-This script will:
-1. Automatically download the dataset from Kaggle.
-2. Parse the YOLO-formatted annotations.
-3. Train the `IndoorObjectDetector` (defined in `model.py`).
-4. Save checkpoints to `checkpoints/indoor_objects_detector.pth`.
-
-**Classes**: door, openedDoor, cabinetDoor, refrigeratorDoor, window, chair, table, cabinet, sofa, pole.
-
-## 🔧 Configuration
-The backend reads the following environment variables (default values shown):
-
-```python
-DEVICE = os.getenv("DEVICE", "cuda" if torch.cuda.is_available() else "cpu")
-CUSTOM_CLASSES = ["person"]  # modify to add more classes
-```
-
-## 📚 Next Steps
-- Add more classes to `CUSTOM_CLASSES` and experiment with open‑vocabulary prompts.
-- Fine‑tune Grounding DINO for your specific domain.
-- Replace the static HTML UI with a full‑featured React app if desired.
-
-## 🛠 Tech Stack
-- **Backend**: FastAPI, PyTorch, Ultralytics YOLO, HuggingFace Transformers
-- **Frontend**: Vanilla HTML/CSS/JS (Gemini‑Live aesthetic)
-- **Protocol**: Secure WebSocket (`wss://`)
-
----
-
-Built to explore cutting‑edge object detection models while providing a polished, modern UI. 🚀
+MIT © 2026 Sanskar Sontakke
